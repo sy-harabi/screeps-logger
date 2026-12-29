@@ -281,6 +281,15 @@ function getFormattedTime(timestamp) {
 // URL & LINK UTILITIES
 // ============================================================================
 
+const HTML_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }
+const ROOM_TOKEN = /^[A-Za-z0-9_-]+$/
+
+function escapeHtml(value) {
+  const text = String(value)
+  if (!/[&<>"']/.test(text)) return text
+  return text.replace(/[&<>"']/g, (c) => HTML_ENTITIES[c])
+}
+
 /**
  * Escapes special characters in room names for use in URLs
  * Converts N/S/E/W directional characters to URL-encoded format
@@ -300,21 +309,24 @@ function roomURLescape(roomName) {
 /**
  * Generates a URL to a Screeps room viewer
  * @param {string} roomName - The room to link to
- * @returns {string} Full URL to the room
+ * @param {boolean} replay - Whether to link to room history
+ * @returns {string|null} URL for a configured shard and a safe room path component
  */
-function getRoomUrl(roomName) {
-  const front = PATH[Game.shard.name] || PATH["world"]
-
-  return front + `/#!/room/${Game.shard.name}/${roomURLescape(roomName)}`
+function getRoomUrl(roomName, replay = false) {
+  const shard = Game.shard.name
+  if (typeof shard !== "string" || !Object.prototype.hasOwnProperty.call(PATH, shard)) return null
+  if (typeof roomName !== "string" || !ROOM_TOKEN.test(roomName)) return null
+  return `${PATH[shard]}/#!/${replay ? "history" : "room"}/${shard}/${roomURLescape(roomName)}`
 }
 
 /**
  * Generates an HTML link to a Screeps room
  * @param {string} roomName - The room name to link
- * @returns {string} HTML anchor tag with room link
+ * @returns {string} Room link or escaped text when no valid URL is available
  */
 function getRoomLink(roomName) {
   const url = getRoomUrl(roomName)
+  if (!url) return escapeHtml(roomName)
   return `<a href="${url}" target="_blank">${roomName}</a>`
 }
 
@@ -322,25 +334,12 @@ function getRoomLink(roomName) {
  * Generates an HTML link to a room's replay at a specific tick
  * @param {string} roomName - The room to replay
  * @param {number} [tick=Game.time] - The game tick to replay (defaults to current)
- * @param {string} [msg="replay"] - The link text
- * @returns {string} HTML anchor tag with replay link
+ * @returns {string} Replay link or escaped text when no valid URL is available
  */
 function getReplayLink(roomName, tick = Game.time) {
-  const front = PATH[Game.shard.name] || PATH["world"]
-
-  return (
-    "<a href='" +
-    front +
-    "/#!/history/" +
-    Game.shard.name +
-    "/" +
-    roomURLescape(roomName) +
-    "?t=" +
-    tick +
-    "'>" +
-    tick +
-    "</a>"
-  )
+  const url = getRoomUrl(roomName, true)
+  if (!url || !Number.isSafeInteger(tick) || tick < 0) return escapeHtml(tick)
+  return `<a href='${url}?t=${tick}'>${tick}</a>`
 }
 
 // ============================================================================
@@ -375,19 +374,20 @@ function render(entry) {
     tick = getReplayLink(r, t)
   } else {
     roomName = "--"
-    tick = t
+    tick = escapeHtml(t)
   }
 
-  let line = `[${time} ${tick}] [${LEVEL_NAME[l]}] [${CAT_NAME[c]}] [${roomName}] ${m}`
-
+  // Escape the complete text once, including nested keys and game object strings.
+  let message = String(m)
   if (d) {
-    line += " ("
-    line += Object.entries(d)
+    message += " ("
+    message += Object.entries(d)
       .map(([k, v]) => `${k}: ${formatValue(v)}`)
       .join(", ")
-    line += ")"
+    message += ")"
   }
 
+  const line = `[${time} ${tick}] [${LEVEL_NAME[l]}] [${CAT_NAME[c]}] [${roomName}] ${escapeHtml(message)}`
   let coloredLine
 
   if (f && f.context) {
@@ -398,7 +398,7 @@ function render(entry) {
   }
 
   // Console output
-  if (isMMO) {
+  if (isMMO && typeof console.logUnsafe === "function") {
     console.logUnsafe(coloredLine)
   } else {
     console.log(coloredLine)
